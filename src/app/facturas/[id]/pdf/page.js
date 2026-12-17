@@ -744,7 +744,10 @@ function FacturaPdfContent({ id }) {
                         {f.hora_sesion && (
                           <tr>
                             <td className="key">Hora</td>
-                            <td className="val">{formatoHora(f.hora_sesion)}</td>
+                            <td className="val">
+                              {formatoHora(f.hora_sesion)}
+                              {f.hora_fin ? ` – ${formatoHora(f.hora_fin)}` : ''}
+                            </td>
                           </tr>
                         )}
                       </tbody>

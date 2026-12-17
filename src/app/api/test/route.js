@@ -1,8 +1,16 @@
 import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
+import { obtenerUsuarioActual } from '@/lib/auth';
 
-export async function GET() {
+export async function GET(request) {
   try {
+    const usuario = await obtenerUsuarioActual(request);
+    if (!usuario) {
+      return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
+    }
+    if (usuario.rol !== 'admin') {
+      return NextResponse.json({ error: 'Acceso restringido a administradores' }, { status: 403 });
+    }
     if (!sql) {
       return NextResponse.json(
         {

@@ -97,6 +97,7 @@ function SesionesContent() {
     cliente_id: '',
     fecha_sesion: now.toISOString().split('T')[0],
     hora_sesion: '',
+    duracion_min: 60,
     producto_principal_id: '',
     adicionales: [],
     abono: '',
@@ -121,6 +122,7 @@ function SesionesContent() {
     cliente_id: '',
     fecha_sesion: '',
     hora_sesion: '',
+    duracion_min: 60,
     producto_principal_id: '',
     adicionales: [],
     abono: 0,
@@ -129,6 +131,26 @@ function SesionesContent() {
     notas: '',
     abonos: [],
   });
+
+  // Modal Hora Extra
+  const [modalHoraExtra, setModalHoraExtra] = useState(null);
+  const [horaExtraForm, setHoraExtraForm] = useState({
+    minutos_extra: 60,
+    precio_hora_extra: '',
+    confirmar_cruce: false,
+  });
+  const [horaExtraCruceMsg, setHoraExtraCruceMsg] = useState('');
+  const [guardandoHoraExtra, setGuardandoHoraExtra] = useState(false);
+
+  // Modal Cliente Rápido
+  const [modalClienteRapido, setModalClienteRapido] = useState(false);
+  const [clienteRapidoForm, setClienteRapidoForm] = useState({
+    nombre: '',
+    apellido: '',
+    telefono: '',
+    email: '',
+  });
+  const [guardandoClienteRapido, setGuardandoClienteRapido] = useState(false);
 
   // Formulario Nuevo Abono dentro del Modal Editar
   const [nuevoAbonoOpen, setNuevoAbonoOpen] = useState(false);
@@ -481,7 +503,9 @@ function SesionesContent() {
       let suma = principal ? Number(principal.precio || 0) : 0;
       (formState.adicionales || []).forEach((ad) => {
         const p = buscarProducto(ad.producto_id);
-        if (p) suma += Number(p.precio || 0) * Math.max(1, Number(ad.cantidad || 1));
+        const hasCustom = ad.precio !== undefined && ad.precio !== null && ad.precio !== '';
+        const prc = hasCustom ? Number(ad.precio) : p ? Number(p.precio || 0) : 0;
+        suma += prc * Math.max(1, Number(ad.cantidad || 1));
       });
       return Math.round(suma);
     },
@@ -574,6 +598,7 @@ function SesionesContent() {
         ...prev,
         cliente_id: '',
         hora_sesion: '',
+        duracion_min: 60,
         producto_principal_id: '',
         adicionales: [],
         abono: '',
@@ -597,11 +622,20 @@ function SesionesContent() {
     if (estEnt === 'en_edicion') estEnt = 'editada';
     if (estEnt === 'entregado') estEnt = 'entregada';
 
+    let durMin = 60;
+    if (s.hora_sesion && s.hora_fin) {
+      const [h1, m1] = String(s.hora_sesion).split(':').map(Number);
+      const [h2, m2] = String(s.hora_fin).split(':').map(Number);
+      const diff = h2 * 60 + m2 - (h1 * 60 + m1);
+      if (diff >= 15 && diff <= 360) durMin = diff;
+    }
+
     setMForm({
       id: s.id,
       cliente_id: s.cliente_id,
       fecha_sesion: s.fecha_sesion ? s.fecha_sesion.split('T')[0] : '',
       hora_sesion: s.hora_sesion ? s.hora_sesion.substring(0, 5) : '',
+      duracion_min: durMin,
       producto_principal_id: s.producto_id || '',
       adicionales: Array.isArray(s.adicionales) ? [...s.adicionales] : [],
       abono: Number(s.abono || 0),
@@ -611,6 +645,87 @@ function SesionesContent() {
       abonos: Array.isArray(s.abonos) ? [...s.abonos] : [],
     });
     setModalEditOpen(true);
+  };
+
+  const abrirModalHoraExtra = (s) => {
+    setError('');
+    setHoraExtraCruceMsg('');
+    setHoraExtraForm({
+      minutos_extra: 60,
+      precio_hora_extra: '',
+      confirmar_cruce: false,
+    });
+    setModalHoraExtra(s);
+  };
+
+  const guardarHoraExtra = async (e, forzarCruce = false) => {
+    if (e) e.preventDefault();
+    if (!modalHoraExtra) return;
+    setGuardandoHoraExtra(true);
+    setHoraExtraCruceMsg('');
+    try {
+      const res = await fetch('/api/sesiones', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accion: 'registrar_hora_extra',
+          sesion_id: modalHoraExtra.id,
+          minutos_extra: Number(horaExtraForm.minutos_extra || 60),
+          precio_hora_extra: Number(horaExtraForm.precio_hora_extra || 0),
+          confirmar_cruce: forzarCruce || horaExtraForm.confirmar_cruce,
+        }),
+      });
+      const json = await res.json();
+      if (res.status === 409 && json.cruce) {
+        setHoraExtraCruceMsg(json.error);
+        return;
+      }
+      if (!res.ok) {
+        setError(json.error || 'Error al registrar hora extra');
+        return;
+      }
+      setMensaje(json.mensaje);
+      setModalHoraExtra(null);
+      cargarDatos();
+    } catch {
+      setError('Error de conexión al registrar hora extra');
+    } finally {
+      setGuardandoHoraExtra(false);
+    }
+  };
+
+  const guardarClienteRapido = async (e) => {
+    e.preventDefault();
+    if (!clienteRapidoForm.nombre.trim()) return;
+    setGuardandoClienteRapido(true);
+    try {
+      const res = await fetch('/api/sesiones', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accion: 'guardar_cliente_rapido',
+          ...clienteRapidoForm,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || 'Error al crear cliente');
+        return;
+      }
+      if (json.cliente) {
+        setClientes((prev) => [json.cliente, ...prev]);
+        setQForm((prev) => ({ ...prev, cliente_id: json.cliente.id }));
+        setQClienteQuery(`${json.cliente.nombre} ${json.cliente.apellido || ''}`.trim());
+        setQClienteOpen(false);
+      }
+      setMensaje(json.mensaje || 'Cliente creado correctamente.');
+      setClienteRapidoForm({ nombre: '', apellido: '', telefono: '', email: '' });
+      setModalClienteRapido(false);
+    } catch {
+      setError('Error de conexión al crear cliente');
+    } finally {
+      setGuardandoClienteRapido(false);
+    }
   };
 
   const guardarEdicionSesion = async (e) => {
@@ -1095,7 +1210,9 @@ function SesionesContent() {
                                   {se.nombre} {se.apellido}
                                 </div>
                                 <div className="ses-service">
-                                  {se.hora_sesion ? `${formatoHora(se.hora_sesion)} · ` : ''}
+                                  {se.hora_sesion
+                                    ? `${formatoHora(se.hora_sesion)}${se.hora_fin ? ` – ${formatoHora(se.hora_fin)}` : ''} · `
+                                    : ''}
                                   {se.servicio || 'Por definir'}
                                 </div>
                                 <div className="ses-monto">
@@ -1128,6 +1245,20 @@ function SesionesContent() {
                                       ? se.estado_pago.charAt(0).toUpperCase() + se.estado_pago.slice(1)
                                       : ''}
                                   </span>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    style={{
+                                      background: '#e8f4fd',
+                                      color: '#0b7285',
+                                      border: '1px solid #99e9f2',
+                                      fontWeight: 700,
+                                    }}
+                                    onClick={() => abrirModalHoraExtra(se)}
+                                    title="Agregar tiempo adicional a esta sesión"
+                                  >
+                                    ⏱ + Hora Extra
+                                  </button>
                                   <button
                                     type="button"
                                     className="btn btn-ghost btn-sm"
@@ -1196,7 +1327,17 @@ function SesionesContent() {
               <div className="form-body">
                 {/* 1. CLIENTE */}
                 <div className="form-group">
-                  <label>Cliente *</label>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <label>Cliente *</label>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ padding: '2px 8px', fontSize: '11px' }}
+                      onClick={() => setModalClienteRapido(true)}
+                    >
+                      + Nuevo cliente
+                    </button>
+                  </div>
                   <div className="cliente-search-wrapper">
                     <div className="cliente-search-input-row">
                       <svg
@@ -1286,6 +1427,21 @@ function SesionesContent() {
                       ))}
                     </select>
                   </div>
+                </div>
+                <div className="form-group">
+                  <label>Duración de la sesión</label>
+                  <select
+                    className="form-input"
+                    value={qForm.duracion_min}
+                    onChange={(e) => setQForm({ ...qForm, duracion_min: Number(e.target.value) })}
+                  >
+                    <option value={60}>1 hora (estándar)</option>
+                    <option value={90}>1 hora 30 min</option>
+                    <option value={120}>2 horas</option>
+                    <option value={150}>2 horas 30 min</option>
+                    <option value={180}>3 horas (ej. Newborn)</option>
+                    <option value={240}>4 horas</option>
+                  </select>
                 </div>
 
                 {/* 3. TIPO DE SESIÓN (BUSCADOR + FILTRO CATEGORÍA + PÍLDORA SELECCIONADA) */}
@@ -1722,7 +1878,9 @@ function SesionesContent() {
                           {formatoFecha(s.fecha_sesion)}
                         </td>
                         <td style={{ fontSize: '11px', fontWeight: 600 }}>
-                          {s.hora_sesion ? formatoHora(s.hora_sesion) : '—'}
+                          {s.hora_sesion
+                            ? `${formatoHora(s.hora_sesion)}${s.hora_fin ? ` – ${formatoHora(s.hora_fin)}` : ''}`
+                            : '—'}
                         </td>
                         <td>
                           <div
@@ -1770,6 +1928,19 @@ function SesionesContent() {
                         </td>
                         <td>
                           <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+                            <button
+                              className="btn btn-sm"
+                              style={{
+                                background: '#e8f4fd',
+                                color: '#0b7285',
+                                border: '1px solid #99e9f2',
+                                fontWeight: 700,
+                              }}
+                              onClick={() => abrirModalHoraExtra(s)}
+                              title="Registrar Hora Extra"
+                            >
+                              ⏱
+                            </button>
                             <button
                               className="btn btn-ghost btn-sm"
                               onClick={() => setModalFacSesion(s)}
@@ -1922,6 +2093,21 @@ function SesionesContent() {
                       ))}
                     </select>
                   </div>
+                </div>
+                <div className="form-group">
+                  <label>Duración de la sesión</label>
+                  <select
+                    className="form-input"
+                    value={mForm.duracion_min}
+                    onChange={(e) => setMForm({ ...mForm, duracion_min: Number(e.target.value) })}
+                  >
+                    <option value={60}>1 hora (estándar)</option>
+                    <option value={90}>1 hora 30 min</option>
+                    <option value={120}>2 horas</option>
+                    <option value={150}>2 horas 30 min</option>
+                    <option value={180}>3 horas</option>
+                    <option value={240}>4 horas</option>
+                  </select>
                 </div>
 
                 {/* Tipo de sesión en Modal */}
@@ -2643,6 +2829,193 @@ function SesionesContent() {
               </button>
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* ═══ MODAL REGISTRAR HORA EXTRA ═══ */}
+      <div
+        className={`modal-overlay ${modalHoraExtra ? 'open' : ''}`}
+        style={{ zIndex: 125 }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) setModalHoraExtra(null);
+        }}
+      >
+        <div className="modal" style={{ maxWidth: '460px' }}>
+          <div className="modal-header">
+            <div className="modal-title">⏱ Registrar Hora Extra</div>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setModalHoraExtra(null)}
+            >
+              ✕
+            </button>
+          </div>
+          {modalHoraExtra && (
+            <form onSubmit={(e) => guardarHoraExtra(e, false)}>
+              <div className="modal-body">
+                <p style={{ fontSize: '12.5px', color: 'var(--text-mid)', marginBottom: '14px' }}>
+                  Sesión de{' '}
+                  <strong>
+                    {modalHoraExtra.nombre} {modalHoraExtra.apellido}
+                  </strong>{' '}
+                  ({formatoFecha(modalHoraExtra.fecha_sesion)} ·{' '}
+                  {formatoHora(modalHoraExtra.hora_sesion)}
+                  {modalHoraExtra.hora_fin ? ` – ${formatoHora(modalHoraExtra.hora_fin)}` : ''})
+                </p>
+                <div className="form-group">
+                  <label>Tiempo adicional</label>
+                  <select
+                    className="form-input"
+                    value={horaExtraForm.minutos_extra}
+                    onChange={(e) =>
+                      setHoraExtraForm({ ...horaExtraForm, minutos_extra: Number(e.target.value) })
+                    }
+                  >
+                    <option value={30}>+ 30 minutos</option>
+                    <option value={60}>+ 1 hora</option>
+                    <option value={90}>+ 1 hora 30 min</option>
+                    <option value={120}>+ 2 horas</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label>Valor a cobrar (COP)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1000"
+                    className="form-input"
+                    placeholder="Ej: 50000"
+                    value={horaExtraForm.precio_hora_extra}
+                    onChange={(e) =>
+                      setHoraExtraForm({ ...horaExtraForm, precio_hora_extra: e.target.value })
+                    }
+                    required
+                  />
+                </div>
+                {horaExtraCruceMsg && (
+                  <div
+                    style={{
+                      background: '#fff4e0',
+                      border: '1px solid #f0b429',
+                      borderRadius: '10px',
+                      padding: '10px 12px',
+                      fontSize: '12px',
+                      color: '#8a5a00',
+                      marginTop: '10px',
+                    }}
+                  >
+                    <div>{horaExtraCruceMsg}</div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      style={{ marginTop: '8px' }}
+                      disabled={guardandoHoraExtra}
+                      onClick={() => guardarHoraExtra(null, true)}
+                    >
+                      Confirmar y extender de todas formas
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => setModalHoraExtra(null)}
+                >
+                  Cancelar
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={guardandoHoraExtra}>
+                  {guardandoHoraExtra ? 'Guardando...' : 'Registrar Hora Extra'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+
+      {/* ═══ MODAL CREACIÓN RÁPIDA DE CLIENTE ═══ */}
+      <div
+        className={`modal-overlay ${modalClienteRapido ? 'open' : ''}`}
+        style={{ zIndex: 130 }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) setModalClienteRapido(false);
+        }}
+      >
+        <div className="modal" style={{ maxWidth: '460px' }}>
+          <div className="modal-header">
+            <div className="modal-title">+ Nuevo Cliente Rápido</div>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setModalClienteRapido(false)}
+            >
+              ✕
+            </button>
+          </div>
+          <form onSubmit={guardarClienteRapido}>
+            <div className="modal-body">
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Nombre *</label>
+                  <input
+                    className="form-input"
+                    required
+                    value={clienteRapidoForm.nombre}
+                    onChange={(e) =>
+                      setClienteRapidoForm({ ...clienteRapidoForm, nombre: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Apellido</label>
+                  <input
+                    className="form-input"
+                    value={clienteRapidoForm.apellido}
+                    onChange={(e) =>
+                      setClienteRapidoForm({ ...clienteRapidoForm, apellido: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Teléfono / WhatsApp</label>
+                  <input
+                    className="form-input"
+                    value={clienteRapidoForm.telefono}
+                    onChange={(e) =>
+                      setClienteRapidoForm({ ...clienteRapidoForm, telefono: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Correo</label>
+                  <input
+                    type="email"
+                    className="form-input"
+                    value={clienteRapidoForm.email}
+                    onChange={(e) =>
+                      setClienteRapidoForm({ ...clienteRapidoForm, email: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setModalClienteRapido(false)}
+              >
+                Cancelar
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={guardandoClienteRapido}>
+                {guardandoClienteRapido ? 'Guardando...' : 'Crear y seleccionar'}
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     </AppShell>

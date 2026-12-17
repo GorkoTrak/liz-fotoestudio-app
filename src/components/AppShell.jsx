@@ -25,8 +25,29 @@ export default function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [usuarioInterno, setUsuarioInterno] = useState(usuarioProp || null);
   const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') setMobileOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  function handleToggleSidebar() {
+    if (typeof window !== 'undefined' && window.innerWidth <= 900) {
+      setMobileOpen((prev) => !prev);
+    } else {
+      setCollapsed((prev) => !prev);
+    }
+  }
 
   useEffect(() => {
     if (usuarioProp) {
@@ -68,8 +89,20 @@ export default function AppShell({
 
   return (
     <div className="app-shell">
-      <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
+      <div
+        className={`sidebar-backdrop ${mobileOpen ? 'active' : ''}`}
+        onClick={() => setMobileOpen(false)}
+      />
+      <aside className={`sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'open' : ''}`}>
         <div className="logo-area">
+          <button
+            type="button"
+            className="sidebar-close-btn"
+            onClick={() => setMobileOpen(false)}
+            aria-label="Cerrar menú"
+          >
+            ✕
+          </button>
           <div className="logo-circle">
             <img src="/uploads/perfiles/logo.jpg" alt="Logo Lizdy Pineda" />
           </div>
@@ -123,7 +156,15 @@ export default function AppShell({
             {facturasPendientes > 0 && <span className="badge">{facturasPendientes}</span>}
           </Link>
 
-          <Link className={`nav-item ${pathname.startsWith('/ingresos') ? 'active' : ''}`} href="/ingresos">
+          <Link
+            className={`nav-item ${pathname.startsWith('/ingresos') ? 'active' : ''}`}
+            href="/ingresos"
+            onClick={() => {
+              try {
+                sessionStorage.removeItem('ingresos_desbloqueados');
+              } catch {}
+            }}
+          >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <line x1="12" y1="1" x2="12" y2="23" />
               <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
@@ -175,7 +216,7 @@ export default function AppShell({
           <button
             type="button"
             className="sidebar-toggle-btn"
-            onClick={() => setCollapsed(!collapsed)}
+            onClick={handleToggleSidebar}
             title="Mostrar/ocultar menú lateral"
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">

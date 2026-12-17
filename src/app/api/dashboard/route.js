@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { obtenerUsuarioActual } from '@/lib/auth';
+import { hoyColombia } from '@/lib/formatters';
 
 export async function GET(request) {
   try {
@@ -9,17 +10,19 @@ export async function GET(request) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
     }
 
-    // 1. Estadísticas principales en una sola consulta a Neon
+    const hoy = hoyColombia();
+
+    // 1. Estadísticas principales en una sola consulta a Neon (zona horaria Colombia)
     const [stats] = await sql`
       SELECT
         (SELECT COUNT(*)::int FROM clientes) AS total_clientes,
-        (SELECT COUNT(*)::int FROM citas WHERE EXTRACT(MONTH FROM fecha) = EXTRACT(MONTH FROM CURRENT_DATE) AND EXTRACT(YEAR FROM fecha) = EXTRACT(YEAR FROM CURRENT_DATE)) AS citas_mes,
+        (SELECT COUNT(*)::int FROM citas WHERE EXTRACT(MONTH FROM fecha) = EXTRACT(MONTH FROM ${hoy}::date) AND EXTRACT(YEAR FROM fecha) = EXTRACT(YEAR FROM ${hoy}::date)) AS citas_mes,
         (SELECT COUNT(*)::int FROM sesiones WHERE estado_entrega NOT IN ('entregada', 'entregado')) AS sesiones_pend_entrega,
         (SELECT COUNT(*)::int FROM sesiones WHERE estado_pago != 'pagado') AS sesiones_pend_pago,
-        (SELECT COALESCE(SUM(monto), 0)::numeric FROM ingresos WHERE tipo = 'ingreso' AND EXTRACT(MONTH FROM fecha) = EXTRACT(MONTH FROM CURRENT_DATE) AND EXTRACT(YEAR FROM fecha) = EXTRACT(YEAR FROM CURRENT_DATE)) AS ingresos_mes,
+        (SELECT COALESCE(SUM(monto), 0)::numeric FROM ingresos WHERE tipo = 'ingreso' AND EXTRACT(MONTH FROM fecha) = EXTRACT(MONTH FROM ${hoy}::date) AND EXTRACT(YEAR FROM fecha) = EXTRACT(YEAR FROM ${hoy}::date)) AS ingresos_mes,
         (SELECT COALESCE(SUM(saldo), 0)::numeric FROM sesiones WHERE estado_pago != 'pagado') AS saldo_pendiente,
-        (SELECT COUNT(*)::int FROM sesiones WHERE fecha_sesion > CURRENT_DATE) AS sesiones_proximas,
-        (SELECT COALESCE(SUM(monto), 0)::numeric FROM ingresos WHERE tipo = 'ingreso' AND EXTRACT(YEAR FROM fecha) = EXTRACT(YEAR FROM CURRENT_DATE)) AS total_anio,
+        (SELECT COUNT(*)::int FROM sesiones WHERE fecha_sesion > ${hoy}::date) AS sesiones_proximas,
+        (SELECT COALESCE(SUM(monto), 0)::numeric FROM ingresos WHERE tipo = 'ingreso' AND EXTRACT(YEAR FROM fecha) = EXTRACT(YEAR FROM ${hoy}::date)) AS total_anio,
         (SELECT COUNT(*)::int FROM facturas WHERE estado = 'pendiente') AS facturas_pendientes
     `;
 
@@ -60,7 +63,7 @@ export async function GET(request) {
         TO_CHAR(c.fecha, 'YYYY-MM-DD') AS fecha_ref
       FROM citas c
       JOIN clientes cl ON c.cliente_id = cl.id
-      WHERE c.fecha = CURRENT_DATE + INTERVAL '1 day' AND c.estado != 'cancelada'
+      WHERE c.fecha = ${hoy}::date + INTERVAL '1 day' AND c.estado != 'cancelada'
       LIMIT 3
     `;
 
@@ -89,7 +92,7 @@ export async function GET(request) {
         EXTRACT(YEAR FROM fecha)::int AS anio,
         COALESCE(SUM(monto), 0)::numeric AS total
       FROM ingresos
-      WHERE tipo = 'ingreso' AND fecha >= CURRENT_DATE - INTERVAL '7 months'
+      WHERE tipo = 'ingreso' AND fecha >= ${hoy}::date - INTERVAL '7 months'
       GROUP BY EXTRACT(YEAR FROM fecha), EXTRACT(MONTH FROM fecha)
       ORDER BY anio ASC, mes ASC
     `;

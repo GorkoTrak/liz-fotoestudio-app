@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDB } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
+import { hoyColombia, ahoraColombiaParts } from '@/lib/formatters';
 
 const MESES_CORTOS = ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 const MESES_FULL = ['', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -15,9 +16,9 @@ export async function GET(request) {
     const sql = getDB();
     const { searchParams } = new URL(request.url);
 
-    const now = new Date();
-    const filtroMes = parseInt(searchParams.get('mes') || String(now.getMonth() + 1), 10);
-    const filtroAnio = parseInt(searchParams.get('anio') || String(now.getFullYear()), 10);
+    const { anio: anioHoy, mes: mesHoy } = ahoraColombiaParts();
+    const filtroMes = parseInt(searchParams.get('mes') || String(mesHoy), 10);
+    const filtroAnio = parseInt(searchParams.get('anio') || String(anioHoy), 10);
     const filtroTipo = (searchParams.get('tipo') || '').trim();
     let filtroDesde = (searchParams.get('desde') || '').trim();
     let filtroHasta = (searchParams.get('hasta') || '').trim();
@@ -142,10 +143,10 @@ export async function GET(request) {
     ];
 
     const mapSemana = {};
-    const hoyIso = new Date().toISOString().split('T')[0];
+    const hoyIso = hoyColombia();
+    const [hy, hm, hd] = hoyIso.split('-').map(Number);
     for (let i = 6; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
+      const d = new Date(Date.UTC(hy, hm - 1, hd - i));
       const iso = d.toISOString().split('T')[0];
       mapSemana[iso] = { ingreso: 0, egreso: 0 };
     }
@@ -209,7 +210,7 @@ export async function POST(request) {
     const monto = parseFloat(body.monto || '0');
     const tipo = (body.tipo || 'ingreso').trim();
     const metodo_pago = (body.metodo_pago || 'efectivo').trim();
-    const fecha = (body.fecha || new Date().toISOString().split('T')[0]).trim();
+    const fecha = (body.fecha || hoyColombia()).trim();
     const notas = (body.notas || '').trim();
 
     if (!concepto || monto <= 0) {

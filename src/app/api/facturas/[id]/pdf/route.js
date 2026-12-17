@@ -294,7 +294,10 @@ export async function GET(request, context) {
       doc.setTextColor(168, 153, 181);
       doc.text('HORA:', xSes + 4, y + 19.5);
       doc.setTextColor(42, 32, 64);
-      doc.text(formatoHora(f.hora_sesion), xSes + 24, y + 19.5);
+      const rangoHora = f.hora_fin
+        ? `${formatoHora(f.hora_sesion)} - ${formatoHora(f.hora_fin)}`
+        : formatoHora(f.hora_sesion);
+      doc.text(rangoHora, xSes + 24, y + 19.5);
     }
 
     // 4. Tabla Paquetes y Adicionales

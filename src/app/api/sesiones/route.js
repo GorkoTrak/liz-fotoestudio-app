@@ -1,6 +1,14 @@
 import { NextResponse } from 'next/server';
 import { getDB } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
+import {
+  hoyColombia,
+  ahoraColombiaParts,
+  formatoHora,
+  formatoPeso,
+  sumarMinutosHora,
+  generarNumeroFactura,
+} from '@/lib/formatters';
 
 function formatDMY(isoDateStr) {
   if (!isoDateStr) return '';
@@ -30,7 +38,7 @@ export async function GET(request) {
       return NextResponse.json(fotos);
     }
 
-    const now = new Date();
+    const { anio: anioHoy, mes: mesHoy, dia: diaHoy } = ahoraColombiaParts();
     const sesionParamId = parseInt(searchParams.get('sesion_id') || searchParams.get('id') || '0', 10);
     const forzarSesion = searchParams.get('forzar_sesion') === '1';
     let anioParam = searchParams.get('anio') ? parseInt(searchParams.get('anio'), 10) : null;
@@ -50,8 +58,8 @@ export async function GET(request) {
       }
     }
 
-    let anioC = anioParam || now.getFullYear();
-    let mesC = mesParam || now.getMonth() + 1;
+    let anioC = anioParam || anioHoy;
+    let mesC = mesParam || mesHoy;
     if (mesC < 1) {
       mesC = 12;
       anioC--;
@@ -65,7 +73,7 @@ export async function GET(request) {
     const firstDayJs = new Date(anioC, mesC - 1, 1).getDay();
     const diaSemana = firstDayJs === 0 ? 7 : firstDayJs; // 1=Lun..7=Dom
 
-    let diaSeleccionado = diaParam || now.getDate();
+    let diaSeleccionado = diaParam || diaHoy;
     if (diaSeleccionado > diasMes) diaSeleccionado = diasMes;
     if (diaSeleccionado < 1) diaSeleccionado = 1;
 
@@ -248,6 +256,30 @@ export async function POST(request) {
     const body = await request.json();
     const accion = body.accion || 'guardar';
 
+    // 0. Creación rápida de cliente desde Sesiones
+    if (accion === 'guardar_cliente_rapido') {
+      const nombre = (body.nombre || '').trim();
+      const apellido = (body.apellido || '').trim();
+      const telefono = (body.telefono || '').trim();
+      const email = (body.email || '').trim();
+      const notas = (body.notas || '').trim();
+
+      if (!nombre) {
+        return NextResponse.json({ error: 'El nombre del cliente es obligatorio.' }, { status: 400 });
+      }
+
+      const ins = await sql`
+        INSERT INTO clientes (nombre, apellido, telefono, email, notas)
+        VALUES (${nombre}, ${apellido}, ${telefono || null}, ${email || null}, ${notas || null})
+        RETURNING id, nombre, apellido, telefono
+      `;
+      return NextResponse.json({
+        ok: true,
+        cliente: ins[0],
+        mensaje: `Cliente "${`${nombre} ${apellido}`.trim()}" creado correctamente.`,
+      });
+    }
+
     // 1. Guardar o actualizar sesión
     if (accion === 'guardar') {
       const id = parseInt(body.id || '0', 10);
@@ -257,12 +289,11 @@ export async function POST(request) {
       let hora_sesion = (body.hora_sesion || '').trim();
       if (hora_sesion.length === 5) hora_sesion += ':00';
 
+      const duracion_min = Math.max(15, Math.min(360, parseInt(body.duracion_min || '60', 10) || 60));
       let hora_fin = (body.hora_fin || '').trim();
       if (hora_fin.length === 5) hora_fin += ':00';
       if (!hora_fin && hora_sesion) {
-        const parts = hora_sesion.split(':');
-        const hNum = (parseInt(parts[0], 10) + 1) % 24;
-        hora_fin = `${String(hNum).padStart(2, '0')}:${parts[1] || '00'}:00`;
+        hora_fin = sumarMinutosHora(hora_sesion, duracion_min);
       }
 
       let abono = Math.max(0, parseFloat(body.abono || '0'));
@@ -273,34 +304,46 @@ export async function POST(request) {
 
       if (!cliente_id || !fecha_sesion || !hora_sesion) {
         return NextResponse.json(
-          { error: 'Cliente, fecha y hora son obligatorios.' },
+          { error: 'Cliente, fecha y hora de inicio son obligatorios.' },
           { status: 400 }
         );
       }
 
-      // Verificar disponibilidad de hora
-      let chkHorario;
-      if (id > 0) {
-        chkHorario = await sql`
-          SELECT id FROM sesiones
-          WHERE fecha_sesion = ${fecha_sesion} AND hora_sesion = ${hora_sesion} AND id <> ${id}
-          LIMIT 1
-        `;
-      } else {
-        chkHorario = await sql`
-          SELECT id FROM sesiones
-          WHERE fecha_sesion = ${fecha_sesion} AND hora_sesion = ${hora_sesion}
-          LIMIT 1
-        `;
-      }
-      if (chkHorario.length > 0) {
+      if (hora_fin && hora_fin <= hora_sesion) {
         return NextResponse.json(
-          { error: 'Ya hay una sesión agendada a esa hora. Elige otra hora disponible.' },
+          { error: 'La hora de finalización debe ser posterior a la hora de inicio.' },
           { status: 400 }
         );
       }
 
-      // Calcular total desde productos activos
+      // Verificar que no haya otra sesión agendada que se solape en ese rango horario
+      const chkHorario = await sql`
+        SELECT s.id,
+               s.hora_sesion::text AS hora_sesion,
+               COALESCE(s.hora_fin, (s.hora_sesion + INTERVAL '1 hour'))::time::text AS hora_fin_calc,
+               cl.nombre,
+               cl.apellido
+        FROM sesiones s
+        JOIN clientes cl ON s.cliente_id = cl.id
+        WHERE s.fecha_sesion = ${fecha_sesion}::date
+          AND s.hora_sesion < ${hora_fin}::time
+          AND COALESCE(s.hora_fin, (s.hora_sesion + INTERVAL '1 hour'))::time > ${hora_sesion}::time
+          AND s.id <> ${id}
+        LIMIT 1
+      `;
+      if (chkHorario.length > 0) {
+        const ch = chkHorario[0];
+        const nombreChoque = `${ch.nombre || ''} ${ch.apellido || ''}`.trim();
+        const rangoChoque = `${formatoHora(ch.hora_sesion)} a ${formatoHora(ch.hora_fin_calc)}`;
+        return NextResponse.json(
+          {
+            error: `Ya hay una sesión agendada que coincide con este horario: ${nombreChoque} (${rangoChoque}). Por favor elige otro horario.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      // Calcular total desde productos activos (respetando precios personalizados, p. ej. Hora Extra)
       let total = 0;
       if (producto_id_principal) {
         const pRows = await sql`SELECT precio FROM productos WHERE id = ${producto_id_principal} LIMIT 1`;
@@ -317,7 +360,11 @@ export async function POST(request) {
         if (pid > 0) {
           const pRows = await sql`SELECT precio FROM productos WHERE id = ${pid} LIMIT 1`;
           if (pRows.length > 0) {
-            const prc = Number(pRows[0].precio || 0);
+            const hasCustomPrice =
+              item.precio !== undefined && item.precio !== null && item.precio !== '';
+            const prc = hasCustomPrice
+              ? Math.max(0, Number(item.precio))
+              : Number(pRows[0].precio || 0);
             total += prc * cant;
             adicionalesValidados.push({ producto_id: pid, cantidad: cant, precio: prc });
           }
@@ -442,13 +489,11 @@ export async function POST(request) {
           `;
         }
 
-        const anio = new Date().getFullYear();
-        const rNum = await sql`SELECT COUNT(*)::int AS t FROM facturas WHERE EXTRACT(YEAR FROM fecha_emision) = ${anio}`;
-        const numFac = (rNum[0]?.t || 0) + 1;
-        const numero_factura = `FAC-${anio}-${String(numFac).padStart(4, '0')}`;
+        const { anio } = ahoraColombiaParts();
+        const numero_factura = await generarNumeroFactura(sql, anio);
         const estadoFac =
           total > 0 && abono >= total ? 'pagada' : abono > 0 ? 'abonada' : 'pendiente';
-        const hoy = new Date().toISOString().split('T')[0];
+        const hoy = hoyColombia();
 
         const insFac = await sql`
           INSERT INTO facturas (sesion_id, cliente_id, numero_factura, total, abono, metodo_pago, estado, fecha_emision)
@@ -469,6 +514,122 @@ export async function POST(request) {
       }
     }
 
+    // 1.5. Registrar Hora Extra directa
+    if (accion === 'registrar_hora_extra') {
+      const sesion_id = parseInt(body.sesion_id || '0', 10);
+      const minutos_extra = Math.max(15, parseInt(body.minutos_extra || '60', 10) || 60);
+      const precio_hora_extra = Math.max(0, parseFloat(body.precio_hora_extra || '0') || 0);
+      const confirmar_cruce = Boolean(body.confirmar_cruce);
+
+      if (!sesion_id) {
+        return NextResponse.json({ error: 'Sesión no válida.' }, { status: 400 });
+      }
+
+      const rS = await sql`
+        SELECT s.*,
+               s.fecha_sesion::text AS fecha_sesion,
+               s.hora_sesion::text AS hora_sesion,
+               s.hora_fin::text AS hora_fin,
+               cl.nombre,
+               cl.apellido
+        FROM sesiones s
+        JOIN clientes cl ON s.cliente_id = cl.id
+        WHERE s.id = ${sesion_id}
+        LIMIT 1
+      `;
+      if (rS.length === 0) {
+        return NextResponse.json({ error: 'No se encontró la sesión especificada.' }, { status: 404 });
+      }
+
+      const sesion = rS[0];
+      const hora_inicio = sesion.hora_sesion || '09:00:00';
+      const hora_fin_base = sesion.hora_fin || sumarMinutosHora(hora_inicio, 60);
+      const nueva_hora_fin = sumarMinutosHora(hora_fin_base, minutos_extra);
+
+      // Verificar choque de horario si no fue confirmado
+      const chkCol = await sql`
+        SELECT s.id,
+               s.hora_sesion::text AS hora_sesion,
+               COALESCE(s.hora_fin, (s.hora_sesion + INTERVAL '1 hour'))::time::text AS hora_fin_calc,
+               cl.nombre,
+               cl.apellido
+        FROM sesiones s
+        JOIN clientes cl ON s.cliente_id = cl.id
+        WHERE s.fecha_sesion = ${sesion.fecha_sesion}::date
+          AND s.hora_sesion < ${nueva_hora_fin}::time
+          AND COALESCE(s.hora_fin, (s.hora_sesion + INTERVAL '1 hour'))::time > ${hora_fin_base}::time
+          AND s.id <> ${sesion_id}
+        LIMIT 1
+      `;
+      if (chkCol.length > 0 && !confirmar_cruce) {
+        const ch = chkCol[0];
+        const clChoque = `${ch.nombre || ''} ${ch.apellido || ''}`.trim();
+        const hrChoque = `${formatoHora(ch.hora_sesion)} a ${formatoHora(ch.hora_fin_calc)}`;
+        return NextResponse.json(
+          {
+            cruce: true,
+            error: `¡Atención! Al extender la sesión hasta las ${formatoHora(nueva_hora_fin)}, se cruza con la sesión de ${clChoque} (${hrChoque}). Confirma el cruce para continuar.`,
+          },
+          { status: 409 }
+        );
+      }
+
+      // Buscar o crear producto 'Hora Extra de Sesión'
+      let prodRows = await sql`SELECT id FROM productos WHERE nombre = 'Hora Extra de Sesión' LIMIT 1`;
+      let prodIdExtra;
+      if (prodRows.length > 0) {
+        prodIdExtra = Number(prodRows[0].id);
+      } else {
+        const insProd = await sql`
+          INSERT INTO productos (nombre, descripcion, precio, tipo, categoria, estado)
+          VALUES ('Hora Extra de Sesión', 'Tiempo adicional de sesión fotográfica', 0.00, 'adicional', 'TIEMPO EXTRA', 'activo')
+          RETURNING id
+        `;
+        prodIdExtra = Number(insProd[0].id);
+      }
+
+      await sql`
+        INSERT INTO sesion_productos (sesion_id, producto_id, cantidad, precio)
+        VALUES (${sesion_id}, ${prodIdExtra}, 1, ${precio_hora_extra})
+      `;
+
+      const nuevoTotal = Number(sesion.total || 0) + precio_hora_extra;
+      const abonoActual = Number(sesion.abono || 0);
+      const nuevoEstadoPago =
+        nuevoTotal > 0 && abonoActual >= nuevoTotal
+          ? 'pagado'
+          : nuevoTotal === 0 && abonoActual > 0
+          ? 'reserva'
+          : abonoActual > 0
+          ? 'abonado'
+          : 'pendiente';
+
+      await sql`
+        UPDATE sesiones
+        SET hora_fin = ${nueva_hora_fin}::time,
+            total = ${nuevoTotal},
+            estado_pago = ${nuevoEstadoPago}
+        WHERE id = ${sesion_id}
+      `;
+
+      const estadoFac =
+        nuevoTotal > 0 && abonoActual >= nuevoTotal
+          ? 'pagada'
+          : abonoActual > 0
+          ? 'abonada'
+          : 'pendiente';
+      await sql`
+        UPDATE facturas
+        SET total = ${nuevoTotal}, estado = ${estadoFac}
+        WHERE sesion_id = ${sesion_id}
+      `;
+
+      return NextResponse.json({
+        ok: true,
+        mensaje: `Hora extra registrada (+${formatoPeso(precio_hora_extra)}). La sesión ahora finaliza a las ${formatoHora(nueva_hora_fin)}.`,
+      });
+    }
+
     // 2. Actualizar estado de entrega
     if (accion === 'actualizar_entrega') {
       const id = parseInt(body.id || '0', 10);
@@ -485,7 +646,7 @@ export async function POST(request) {
       const sesion_id = parseInt(body.sesion_id || '0', 10);
       const monto = parseFloat(body.monto || '0');
       const metodo_pago = (body.metodo_pago || 'efectivo').trim();
-      const fecha_abono = (body.fecha || new Date().toISOString().split('T')[0]).trim();
+      const fecha_abono = (body.fecha || hoyColombia()).trim();
       const notas_abono = (body.notas || '').trim();
 
       if (!sesion_id || monto <= 0) {
@@ -530,7 +691,7 @@ export async function POST(request) {
       const abonoPrevio = Number(rowS.abono || 0);
 
       if (numExistentes === 0 && abonoPrevio > 0) {
-        const fechaIni = rowS.fecha_sesion || new Date().toISOString().split('T')[0];
+        const fechaIni = rowS.fecha_sesion || hoyColombia();
         const metodoIni = rowS.metodo_pago || 'efectivo';
         const conceptoIni = `Abono #1 sesión – ${formatDMY(fechaIni)}`;
         const notasIni = 'Abono inicial registrado con la sesión';
@@ -691,7 +852,7 @@ export async function POST(request) {
         if (facId) {
           await sql`DELETE FROM ingresos WHERE sesion_id = ${id} OR factura_id = ${facId}`;
           if (modo === 'anular_factura') {
-            const notaCancel = `\n[Sesión eliminada el ${formatDMY(new Date().toISOString())}]`;
+            const notaCancel = `\n[Sesión eliminada el ${formatDMY(hoyColombia())}]`;
             await sql`
               UPDATE facturas
               SET estado = 'cancelada',

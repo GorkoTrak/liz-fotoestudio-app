@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDB } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
+import { hoyColombia, ahoraColombiaParts, generarNumeroFactura } from '@/lib/formatters';
 
 export async function GET(request) {
   try {
@@ -177,11 +178,9 @@ export async function POST(request) {
         `;
         return NextResponse.json({ ok: true, mensaje: 'Factura actualizada.' });
       } else {
-        const anio = new Date().getFullYear();
-        const rNum = await sql`SELECT COUNT(*)::int AS t FROM facturas WHERE EXTRACT(YEAR FROM fecha_emision) = ${anio}`;
-        const num = (rNum[0]?.t || 0) + 1;
-        const numero = `FAC-${anio}-${String(num).padStart(4, '0')}`;
-        const hoy = new Date().toISOString().split('T')[0];
+        const { anio } = ahoraColombiaParts();
+        const numero = await generarNumeroFactura(sql, anio);
+        const hoy = hoyColombia();
 
         const inserted = await sql`
           INSERT INTO facturas (sesion_id, cliente_id, numero_factura, total, abono, metodo_pago, estado, fecha_emision, fecha_vencimiento, notas)
@@ -218,7 +217,7 @@ export async function POST(request) {
       const f = fRows[0];
       const nuevoAbono = Number(f.abono) + monto;
       const nuevoEstado = nuevoAbono >= Number(f.total) ? 'pagada' : 'abonada';
-      const hoy = new Date().toISOString().split('T')[0];
+      const hoy = hoyColombia();
 
       await sql`
         UPDATE facturas

@@ -17,7 +17,7 @@ export async function POST(request) {
     }
 
     const filas = await sql`
-      SELECT id, nombre, email, password, rol, foto_perfil
+      SELECT id, nombre, email, password, rol, foto_perfil, COALESCE(activo, 1)::int AS activo
       FROM usuarios
       WHERE LOWER(email) = LOWER(${email})
       LIMIT 1
@@ -31,6 +31,12 @@ export async function POST(request) {
     }
 
     const usuario = filas[0];
+    if (Number(usuario.activo) === 0) {
+      return NextResponse.json(
+        { ok: false, error: 'Tu cuenta está desactivada. Contacta al administrador.' },
+        { status: 403 }
+      );
+    }
     // Compatibilidad con hashes $2y$ generados en PHP
     const hashCompatible = String(usuario.password).replace(/^\$2y\$/, '$2a$');
     const esValida = await bcrypt.compare(password, hashCompatible);
@@ -60,6 +66,7 @@ export async function POST(request) {
 
     response.cookies.set(COOKIE_NAME, token, {
       httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
       path: '/',
       maxAge: 60 * 60 * 24 * 7, // 7 días
       sameSite: 'lax',
