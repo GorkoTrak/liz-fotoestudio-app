@@ -1,0 +1,2 @@
+cd C:\proyectos\liz-fotoestudio-app
+node importar-a-neon.mjs

@@ -1,8 +1,11 @@
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
 
-const SECRET = process.env.AUTH_SECRET || process.env.DATABASE_URL || 'liz-fotoestudio-secret-key-2026';
 export const COOKIE_NAME = 'liz_session';
+
+function getSecret() {
+  return process.env.AUTH_SECRET || process.env.DATABASE_URL || 'liz-fotoestudio-secret-key-2026';
+}
 
 export function crearToken(usuario) {
   const payload = {
@@ -13,14 +16,14 @@ export function crearToken(usuario) {
     exp: Date.now() + 1000 * 60 * 60 * 24 * 7, // 7 días
   };
   const base64Payload = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const firma = crypto.createHmac('sha256', SECRET).update(base64Payload).digest('base64url');
+  const firma = crypto.createHmac('sha256', getSecret()).update(base64Payload).digest('base64url');
   return `${base64Payload}.${firma}`;
 }
 
 export function verificarToken(token) {
   if (!token || typeof token !== 'string' || !token.includes('.')) return null;
   const [base64Payload, firma] = token.split('.');
-  const firmaEsperada = crypto.createHmac('sha256', SECRET).update(base64Payload).digest('base64url');
+  const firmaEsperada = crypto.createHmac('sha256', getSecret()).update(base64Payload).digest('base64url');
   if (firma !== firmaEsperada) return null;
   try {
     const payload = JSON.parse(Buffer.from(base64Payload, 'base64url').toString('utf8'));

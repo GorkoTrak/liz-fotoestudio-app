@@ -1,13 +1,15 @@
 import { neon } from '@neondatabase/serverless';
 
-if (!process.env.DATABASE_URL) {
-  console.warn('⚠️ Falta configurar DATABASE_URL en el archivo .env.local');
+export function getDB() {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    throw new Error('Falta configurar DATABASE_URL en las variables de entorno.');
+  }
+  return neon(url);
 }
 
-export const sql = process.env.DATABASE_URL ? neon(process.env.DATABASE_URL) : null;
-
-export function getDB() {
-  return sql;
+export function sql(strings, ...values) {
+  return getDB()(strings, ...values);
 }
 
 
