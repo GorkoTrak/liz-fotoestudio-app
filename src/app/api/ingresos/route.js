@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getDB } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import { hoyColombia, ahoraColombiaParts } from '@/lib/formatters';
+import { normalizarRangoFechas, calcularResumenIngresos } from '@/lib/negocio';
 
 const MESES_CORTOS = ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 const MESES_FULL = ['', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -20,17 +21,10 @@ export async function GET(request) {
     const filtroMes = parseInt(searchParams.get('mes') || String(mesHoy), 10);
     const filtroAnio = parseInt(searchParams.get('anio') || String(anioHoy), 10);
     const filtroTipo = (searchParams.get('tipo') || '').trim();
-    let filtroDesde = (searchParams.get('desde') || '').trim();
-    let filtroHasta = (searchParams.get('hasta') || '').trim();
-
-    const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
-    if (filtroDesde && !dateRegex.test(filtroDesde)) filtroDesde = '';
-    if (filtroHasta && !dateRegex.test(filtroHasta)) filtroHasta = '';
-    if (filtroDesde && filtroHasta && filtroDesde > filtroHasta) {
-      const tmp = filtroDesde;
-      filtroDesde = filtroHasta;
-      filtroHasta = tmp;
-    }
+    const { desde: filtroDesde, hasta: filtroHasta } = normalizarRangoFechas(
+      searchParams.get('desde'),
+      searchParams.get('hasta')
+    );
 
     const pagina = Math.max(1, parseInt(searchParams.get('p') || '1', 10));
     const porPag = 15;
@@ -73,13 +67,7 @@ export async function GET(request) {
       `;
     }
 
-    let ingMes = 0;
-    let egrMes = 0;
-    for (const r of baseRows) {
-      if (r.tipo === 'ingreso') ingMes += Number(r.monto || 0);
-      else if (r.tipo === 'egreso') egrMes += Number(r.monto || 0);
-    }
-    const utilidadMes = ingMes - egrMes;
+    const { ingMes, egrMes, utilidadMes } = calcularResumenIngresos(baseRows);
 
     const filteredRows = filtroTipo ? baseRows.filter((r) => r.tipo === filtroTipo) : baseRows;
     const totalRegistros = filteredRows.length;

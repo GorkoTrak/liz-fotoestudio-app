@@ -9,6 +9,11 @@ import {
   sumarMinutosHora,
   generarNumeroFactura,
 } from '@/lib/formatters';
+import {
+  calcularEstadoPagoSesion,
+  calcularEstadoFactura,
+  validarAbonoContraSaldo,
+} from '@/lib/negocio';
 
 function formatDMY(isoDateStr) {
   if (!isoDateStr) return '';
@@ -162,18 +167,10 @@ export async function GET(request) {
       const adicionales = adicionalesPorSesion[sid] || [];
       const abonos =
         abonosPorSesion[sid] || (fid && abonosPorFactura[fid] ? abonosPorFactura[fid] : []);
-      const totalNum = Number(row.total || 0);
-      const abonoNum = Number(row.abono || 0);
       const estadoPagoNormalizado =
         row.estado_pago && String(row.estado_pago).trim() !== ''
           ? row.estado_pago
-          : totalNum > 0 && abonoNum >= totalNum
-          ? 'pagado'
-          : totalNum === 0 && abonoNum > 0
-          ? 'reserva'
-          : abonoNum > 0
-          ? 'abonado'
-          : 'pendiente';
+          : calcularEstadoPagoSesion(row.total, row.abono);
       return {
         ...row,
         estado_pago: estadoPagoNormalizado,
@@ -400,14 +397,7 @@ export async function POST(request) {
           abono = Number(rowIng.sum_abono || 0);
         }
 
-        const estado_pago =
-          total > 0 && abono >= total
-            ? 'pagado'
-            : total === 0 && abono > 0
-            ? 'reserva'
-            : abono > 0
-            ? 'abonado'
-            : 'pendiente';
+        const estado_pago = calcularEstadoPagoSesion(total, abono);
 
         await sql`
           UPDATE sesiones
@@ -434,8 +424,7 @@ export async function POST(request) {
           `;
         }
 
-        const estadoFac =
-          total > 0 && abono >= total ? 'pagada' : abono > 0 ? 'abonada' : 'pendiente';
+        const estadoFac = calcularEstadoFactura(total, abono);
         await sql`
           UPDATE facturas
           SET total = ${total}, abono = ${abono}, metodo_pago = ${metodo_pago}, estado = ${estadoFac}
@@ -466,14 +455,7 @@ export async function POST(request) {
 
         return NextResponse.json({ ok: true, mensaje: 'Sesión actualizada correctamente.' });
       } else {
-        const estado_pago =
-          total > 0 && abono >= total
-            ? 'pagado'
-            : total === 0 && abono > 0
-            ? 'reserva'
-            : abono > 0
-            ? 'abonado'
-            : 'pendiente';
+        const estado_pago = calcularEstadoPagoSesion(total, abono);
 
         const insSes = await sql`
           INSERT INTO sesiones (cliente_id, cita_id, producto_id, fecha_sesion, hora_sesion, hora_fin, total, abono, estado_pago, estado_entrega, notas, metodo_pago)
@@ -491,8 +473,7 @@ export async function POST(request) {
 
         const { anio } = ahoraColombiaParts();
         const numero_factura = await generarNumeroFactura(sql, anio);
-        const estadoFac =
-          total > 0 && abono >= total ? 'pagada' : abono > 0 ? 'abonada' : 'pendiente';
+        const estadoFac = calcularEstadoFactura(total, abono);
         const hoy = hoyColombia();
 
         const insFac = await sql`
@@ -595,14 +576,7 @@ export async function POST(request) {
 
       const nuevoTotal = Number(sesion.total || 0) + precio_hora_extra;
       const abonoActual = Number(sesion.abono || 0);
-      const nuevoEstadoPago =
-        nuevoTotal > 0 && abonoActual >= nuevoTotal
-          ? 'pagado'
-          : nuevoTotal === 0 && abonoActual > 0
-          ? 'reserva'
-          : abonoActual > 0
-          ? 'abonado'
-          : 'pendiente';
+      const nuevoEstadoPago = calcularEstadoPagoSesion(nuevoTotal, abonoActual);
 
       await sql`
         UPDATE sesiones
@@ -612,12 +586,7 @@ export async function POST(request) {
         WHERE id = ${sesion_id}
       `;
 
-      const estadoFac =
-        nuevoTotal > 0 && abonoActual >= nuevoTotal
-          ? 'pagada'
-          : abonoActual > 0
-          ? 'abonada'
-          : 'pendiente';
+      const estadoFac = calcularEstadoFactura(nuevoTotal, abonoActual);
       await sql`
         UPDATE facturas
         SET total = ${nuevoTotal}, estado = ${estadoFac}
@@ -703,16 +672,14 @@ export async function POST(request) {
         sumActual = abonoPrevio;
       }
 
-      if (totalS > 0) {
-        const saldoPendiente = Math.max(0, totalS - sumActual);
-        if (monto > saldoPendiente + 0.01) {
-          return NextResponse.json(
-            {
-              error: `El abono supera el saldo pendiente de la sesión ($${saldoPendiente.toLocaleString('es-CO')}). Si el cliente adquirió adicionales, agrégalos primero a la sesión.`,
-            },
-            { status: 400 }
-          );
-        }
+      const { excede, saldoPendiente } = validarAbonoContraSaldo(monto, totalS, sumActual);
+      if (excede) {
+        return NextResponse.json(
+          {
+            error: `El abono supera el saldo pendiente de la sesión ($${saldoPendiente.toLocaleString('es-CO')}). Si el cliente adquirió adicionales, agrégalos primero a la sesión.`,
+          },
+          { status: 400 }
+        );
       }
 
       const numAbono = numExistentes + 1;
@@ -724,14 +691,7 @@ export async function POST(request) {
       `;
 
       const nuevoAbonoTotal = sumActual + monto;
-      const nuevoEstado =
-        totalS > 0 && nuevoAbonoTotal >= totalS
-          ? 'pagado'
-          : totalS === 0 && nuevoAbonoTotal > 0
-          ? 'reserva'
-          : nuevoAbonoTotal > 0
-          ? 'abonado'
-          : 'pendiente';
+      const nuevoEstado = calcularEstadoPagoSesion(totalS, nuevoAbonoTotal);
 
       await sql`
         UPDATE sesiones
@@ -740,12 +700,7 @@ export async function POST(request) {
       `;
 
       if (facId) {
-        const estFac =
-          totalS > 0 && nuevoAbonoTotal >= totalS
-            ? 'pagada'
-            : nuevoAbonoTotal > 0
-            ? 'abonada'
-            : 'pendiente';
+        const estFac = calcularEstadoFactura(totalS, nuevoAbonoTotal);
         await sql`
           UPDATE facturas
           SET abono = ${nuevoAbonoTotal}, estado = ${estFac}, metodo_pago = ${metodo_pago}
@@ -796,14 +751,7 @@ export async function POST(request) {
           `;
         }
         const nuevoAbonoTotal = Number(rSum[0]?.sum_abono || 0);
-        const nuevoEstado =
-          totalS > 0 && nuevoAbonoTotal >= totalS
-            ? 'pagado'
-            : totalS === 0 && nuevoAbonoTotal > 0
-            ? 'reserva'
-            : nuevoAbonoTotal > 0
-            ? 'abonado'
-            : 'pendiente';
+        const nuevoEstado = calcularEstadoPagoSesion(totalS, nuevoAbonoTotal);
 
         await sql`
           UPDATE sesiones
@@ -812,12 +760,7 @@ export async function POST(request) {
         `;
 
         if (facId) {
-          const estFac =
-            totalS > 0 && nuevoAbonoTotal >= totalS
-              ? 'pagada'
-              : nuevoAbonoTotal > 0
-              ? 'abonada'
-              : 'pendiente';
+          const estFac = calcularEstadoFactura(totalS, nuevoAbonoTotal);
           await sql`
             UPDATE facturas
             SET abono = ${nuevoAbonoTotal}, estado = ${estFac}

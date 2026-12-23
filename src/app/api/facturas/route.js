@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getDB } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import { hoyColombia, ahoraColombiaParts, generarNumeroFactura } from '@/lib/formatters';
+import { calcularEstadoFactura, calcularEstadoPagoSesion } from '@/lib/negocio';
 
 export async function GET(request) {
   try {
@@ -216,7 +217,7 @@ export async function POST(request) {
       }
       const f = fRows[0];
       const nuevoAbono = Number(f.abono) + monto;
-      const nuevoEstado = nuevoAbono >= Number(f.total) ? 'pagada' : 'abonada';
+      const nuevoEstado = calcularEstadoFactura(f.total, nuevoAbono);
       const hoy = hoyColombia();
 
       await sql`
@@ -229,7 +230,7 @@ export async function POST(request) {
         const sRows = await sql`SELECT total FROM sesiones WHERE id = ${f.sesion_id} LIMIT 1`;
         if (sRows.length > 0) {
           const totalSesion = Number(sRows[0].total || 0);
-          const estadoSesion = nuevoAbono >= totalSesion ? 'pagado' : nuevoAbono > 0 ? 'abonado' : 'pendiente';
+          const estadoSesion = calcularEstadoPagoSesion(totalSesion, nuevoAbono);
           await sql`
             UPDATE sesiones
             SET abono = ${nuevoAbono}, estado_pago = ${estadoSesion}, metodo_pago = ${metodo}

@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import AppShell, { resolverUrlFotoPerfil } from '@/components/AppShell';
+import AccesoRestringido from '@/components/AccesoRestringido';
 import { formatoFecha } from '@/lib/formatters';
 
 const AV_CLASSES = ['av-a', 'av-b', 'av-c', 'av-d', 'av-e'];
@@ -63,6 +64,8 @@ export default function UsuariosPage() {
   const [usuarios, setUsuarios] = useState([]);
   const [currentUserId, setCurrentUserId] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [autorizado, setAutorizado] = useState(false);
+  const [accesoDenegado, setAccesoDenegado] = useState(false);
   const [mensaje, setMensaje] = useState('');
   const [error, setError] = useState('');
 
@@ -87,16 +90,22 @@ export default function UsuariosPage() {
         return;
       }
       if (res.status === 403) {
-        router.push('/');
+        setAccesoDenegado(true);
+        setAutorizado(false);
         return;
       }
       const json = await res.json();
       if (res.ok) {
+        setAutorizado(true);
+        setAccesoDenegado(false);
         setUsuarios(json.usuarios || []);
         setCurrentUserId(Number(json.currentUserId || 0));
+      } else {
+        setError(json.error || 'Error al cargar usuarios.');
       }
     } catch (e) {
       console.error(e);
+      setError('Error de conexión al verificar permisos.');
     } finally {
       setLoading(false);
     }
@@ -190,6 +199,29 @@ export default function UsuariosPage() {
   const totalAdmin = usuarios.filter((u) => u.rol === 'admin').length;
   const totalUsuarios = usuarios.filter((u) => u.rol !== 'admin').length;
   const previewSrc = !previewFailed ? resolverUrlFotoPerfil(formUser.foto_perfil) : null;
+
+  if (accesoDenegado) {
+    return <AccesoRestringido title="Usuarios" modulo="la gestión de Usuarios" />;
+  }
+
+  if (!autorizado) {
+    return (
+      <AppShell title="Usuarios">
+        <div
+          style={{
+            minHeight: '50vh',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: 'var(--text-mid)',
+            fontWeight: 600,
+          }}
+        >
+          {loading ? 'Verificando permisos...' : error || 'No se pudo cargar la vista.'}
+        </div>
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell

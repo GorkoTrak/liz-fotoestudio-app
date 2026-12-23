@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
+import AccesoRestringido from '@/components/AccesoRestringido';
 import { formatoPeso, formatoFecha } from '@/lib/formatters';
 
 const MESES_CORTOS = ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
@@ -41,6 +42,8 @@ export default function IngresosPage() {
   const [vistaGrafica, setVistaGrafica] = useState('anio');
   const [clientes, setClientes] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [autorizado, setAutorizado] = useState(false);
+  const [accesoDenegado, setAccesoDenegado] = useState(false);
 
   const [desbloqueado, setDesbloqueado] = useState(false);
   const [ocultos, setOcultos] = useState({
@@ -107,11 +110,14 @@ export default function IngresosPage() {
         return;
       }
       if (res.status === 403) {
-        router.push('/');
+        setAccesoDenegado(true);
+        setAutorizado(false);
         return;
       }
       const json = await res.json();
       if (res.ok) {
+        setAutorizado(true);
+        setAccesoDenegado(false);
         setMovimientos(json.movimientos || []);
         setTotalRegistros(json.totalRegistros || 0);
         setTotalPaginas(json.totalPaginas || 1);
@@ -127,9 +133,12 @@ export default function IngresosPage() {
         );
         setGraficas(json.graficas || { mes: [], semana: [], anio: [] });
         setClientes(json.clientes || []);
+      } else {
+        setError(json.error || 'Error al cargar el panel de ingresos.');
       }
     } catch (e) {
       console.error(e);
+      setError('Error de conexión al verificar permisos.');
     } finally {
       setLoading(false);
     }
@@ -226,6 +235,29 @@ export default function IngresosPage() {
 
   const datosGraficaActual = graficas[vistaGrafica] || [];
   const maxBar = Math.max(1, ...datosGraficaActual.map((d) => Math.max(d.ing || 0, d.egr || 0)));
+
+  if (accesoDenegado) {
+    return <AccesoRestringido title="Panel de Ingresos" modulo="el Panel de Ingresos y Utilidades" />;
+  }
+
+  if (!autorizado) {
+    return (
+      <AppShell title="Panel de Ingresos">
+        <div
+          style={{
+            minHeight: '50vh',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: 'var(--text-mid)',
+            fontWeight: 600,
+          }}
+        >
+          {loading ? 'Verificando permisos...' : error || 'No se pudo cargar la vista.'}
+        </div>
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell
